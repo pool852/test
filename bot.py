@@ -144,6 +144,14 @@ class HighLoadMarginBot:
         
         session['last_activity'] = time.time()
     
+    async def reset_user_session(self, user_id: int):
+        """Сброс сессии пользователя"""
+        if user_id in user_sessions:
+            del user_sessions[user_id]
+        if user_id in session_locks:
+            del session_locks[user_id]
+        logger.info(f"🔄 Сессия пользователя {user_id} сброшена")
+    
     async def cleanup_inactive_sessions(self):
         """Очистка неактивных сессий"""
         current_time = time.time()
@@ -163,8 +171,17 @@ class HighLoadMarginBot:
             logger.info(f"🧹 Очищено {len(to_remove)} неактивных сессий")
     
     async def start_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-        """Обработка команды /start с быстрым ответом"""
+        """Обработка команды /start - ВСЕГДА начинаем с начала"""
         user_id = update.effective_user.id
+        
+        # КАРДИНАЛЬНОЕ РЕШЕНИЕ: Полный сброс состояния при любой команде /start
+        await self.reset_user_session(user_id)
+        
+        # Принудительно завершаем текущий ConversationHandler
+        if context.user_data:
+            context.user_data.clear()
+        
+        logger.info(f"🔄 КАРДИНАЛЬНЫЙ СБРОС: Пользователь {user_id} принудительно начал новый расчет")
         
         # Быстрая проверка rate limit
         if not await self.rate_limit_check(user_id):
@@ -196,6 +213,9 @@ class HighLoadMarginBot:
         
         # Логируем важное событие для AmoMarket (без видимого сообщения)
         logger.info(f"🧮 AmoMarket: Расчет маржи начат пользователем {user_id} - {full_name}")
+        
+        # Устанавливаем состояние пользователя для ConversationHandler
+        await self.update_user_session(user_id, state=States.WAITING_PHONE)
         
         return States.WAITING_PHONE
     
@@ -249,10 +269,14 @@ class HighLoadMarginBot:
         if not session.get('data', {}).get('name') or session['data']['name'] == 'Пользователь':
             # Если имени нет или оно дефолтное, просим ввести
             await update.message.reply_text("📝 Теперь введите, пожалуйста, ваше имя:")
+            # Обновляем состояние в сессии
+            await self.update_user_session(user_id, state=States.WAITING_NAME)
             return States.WAITING_NAME
         else:
             # Если имя есть, переходим к цене
             await update.message.reply_text(QUESTIONS["price"])
+            # Обновляем состояние в сессии
+            await self.update_user_session(user_id, state=States.WAITING_PRICE)
             return States.WAITING_PRICE
     
     async def handle_contact(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -317,10 +341,14 @@ class HighLoadMarginBot:
         if not session.get('data', {}).get('name') or session['data']['name'] == 'Пользователь':
             # Если имени нет или оно дефолтное, просим ввести
             await update.message.reply_text("📝 Теперь введите, пожалуйста, ваше имя:")
+            # Обновляем состояние в сессии
+            await self.update_user_session(user_id, state=States.WAITING_NAME)
             return States.WAITING_NAME
         else:
             # Если имя есть, переходим к цене
             await update.message.reply_text(QUESTIONS["price"])
+            # Обновляем состояние в сессии
+            await self.update_user_session(user_id, state=States.WAITING_PRICE)
             return States.WAITING_PRICE
     
     async def handle_name_input(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -348,6 +376,8 @@ class HighLoadMarginBot:
         
         await update.message.reply_text(f"✅ Спасибо, {name}! Теперь переходим к расчету.")
         await update.message.reply_text(QUESTIONS["price"])
+        # Обновляем состояние в сессии
+        await self.update_user_session(user_id, state=States.WAITING_PRICE)
         return States.WAITING_PRICE
     
     async def _update_user_async(self, user_id: int, field: str, value: str):
@@ -379,6 +409,8 @@ class HighLoadMarginBot:
         # Создаем клавиатуру для выбора типа зарплаты
         keyboard = ReplyKeyboardMarkup(SALARY_TYPE_BUTTONS, one_time_keyboard=True, resize_keyboard=True)
         await update.message.reply_text(QUESTIONS["salary_type"], reply_markup=keyboard)
+        # Обновляем состояние в сессии
+        await self.update_user_session(user_id, state=States.WAITING_SALARY_TYPE)
         return States.WAITING_SALARY_TYPE
     
     async def handle_salary_type(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -418,6 +450,8 @@ class HighLoadMarginBot:
             reply_markup=ReplyKeyboardRemove()
         )
         await update.message.reply_text(QUESTIONS["salary_value"])
+        # Обновляем состояние в сессии
+        await self.update_user_session(user_id, state=States.WAITING_SALARY_VALUE)
         return States.WAITING_SALARY_VALUE
     
     async def handle_salary_value(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -443,6 +477,8 @@ class HighLoadMarginBot:
         await self.update_user_session(user_id, data={'salary_value': salary_value})
         
         await update.message.reply_text(QUESTIONS["implant_price"])
+        # Обновляем состояние в сессии
+        await self.update_user_session(user_id, state=States.WAITING_IMPLANT_PRICE)
         return States.WAITING_IMPLANT_PRICE
     
     async def handle_implant_price(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -465,6 +501,8 @@ class HighLoadMarginBot:
         await self.update_user_session(user_id, data={'implant_price': implant_price})
         
         await update.message.reply_text(QUESTIONS["acquiring"])
+        # Обновляем состояние в сессии
+        await self.update_user_session(user_id, state=States.WAITING_ACQUIRING)
         return States.WAITING_ACQUIRING
     
     async def handle_acquiring(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -487,6 +525,8 @@ class HighLoadMarginBot:
         await self.update_user_session(user_id, data={'acquiring_percent': acquiring_percent})
         
         await update.message.reply_text(QUESTIONS["discount"])
+        # Обновляем состояние в сессии
+        await self.update_user_session(user_id, state=States.WAITING_DISCOUNT)
         return States.WAITING_DISCOUNT
     
     async def handle_discount(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -580,6 +620,34 @@ class HighLoadMarginBot:
         
         return ConversationHandler.END
     
+    async def handle_any_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """Обработка любых текстовых сообщений на основе состояния пользователя"""
+        user_id = update.effective_user.id
+        session = await self.get_user_session(user_id)
+        current_state = session.get('state')
+        
+        # Маршрутизируем сообщение в зависимости от состояния
+        if current_state == States.WAITING_NAME:
+            return await self.handle_name_input(update, context)
+        elif current_state == States.WAITING_PHONE:
+            return await self.handle_phone(update, context)
+        elif current_state == States.WAITING_PRICE:
+            return await self.handle_price(update, context)
+        elif current_state == States.WAITING_SALARY_TYPE:
+            return await self.handle_salary_type(update, context)
+        elif current_state == States.WAITING_SALARY_VALUE:
+            return await self.handle_salary_value(update, context)
+        elif current_state == States.WAITING_IMPLANT_PRICE:
+            return await self.handle_implant_price(update, context)
+        elif current_state == States.WAITING_ACQUIRING:
+            return await self.handle_acquiring(update, context)
+        elif current_state == States.WAITING_DISCOUNT:
+            return await self.handle_discount(update, context)
+        else:
+            # Если состояние неизвестно, предлагаем начать заново
+            await update.message.reply_text("Для начала расчета используйте /start")
+            return ConversationHandler.END
+    
     async def _save_calculation_async(self, user_id: int, data: Dict[str, Any], result: str):
         """Асинхронное сохранение расчета (с перезаписью)"""
         try:
@@ -643,7 +711,7 @@ class HighLoadMarginBot:
     async def cancel_command(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         """Отмена операции"""
         user_id = update.effective_user.id
-        await self.update_user_session(user_id, state=None, data={})
+        await self.reset_user_session(user_id)
         
         await update.message.reply_text(
             "❌ Операция отменена. Для начала используйте /start",
@@ -859,7 +927,7 @@ class HighLoadMarginBot:
     def setup_handlers(self):
         """Настройка обработчиков"""
         conv_handler = ConversationHandler(
-            entry_points=[CommandHandler('start', self.start_command)],
+            entry_points=[],  # Пустые entry_points - все обрабатывается глобально
             states={
                 States.WAITING_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, self.handle_name_input)],
                 States.WAITING_PHONE: [
@@ -876,6 +944,12 @@ class HighLoadMarginBot:
             fallbacks=[CommandHandler('cancel', self.cancel_command)]
         )
         
+        # КАРДИНАЛЬНОЕ РЕШЕНИЕ: Глобальные обработчики с высшим приоритетом
+        # Эти обработчики будут перехватывать сообщения в любом состоянии
+        self.application.add_handler(CommandHandler('start', self.start_command), group=1)
+        self.application.add_handler(MessageHandler(filters.CONTACT, self.handle_contact), group=1)
+        self.application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.handle_any_text), group=1)
+        
         # Добавляем команду для AmoMarket
         self.application.add_handler(CommandHandler('interest', self.interest_command))
         
@@ -885,7 +959,8 @@ class HighLoadMarginBot:
         self.application.add_handler(CommandHandler('list_users', self.admin_list_users_command))
         self.application.add_handler(CommandHandler('admin_help', self.admin_help_command))
         
-        self.application.add_handler(conv_handler)
+        # ConversationHandler с более низким приоритетом
+        self.application.add_handler(conv_handler, group=2)
         self.application.add_error_handler(self.error_handler)
     
     async def periodic_cleanup(self):
@@ -899,7 +974,7 @@ class HighLoadMarginBot:
         logger.info("🚀 Запуск оптимизированного бота для высокой нагрузки...")
         
         # Инициализация
-        await self.init_redis()
+        await self.init_redis()  # Redis отключен, но метод остается для совместимости
         await self.init_google_sheets()
         
         # Создание приложения с оптимизированными настройками
