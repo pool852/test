@@ -10,7 +10,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Any, Optional
 import aiofiles
-import aioredis
+# import aioredis  # Отключено для совместимости с Python 3.12
 from telegram import Update, ReplyKeyboardMarkup, ReplyKeyboardRemove, KeyboardButton
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
@@ -52,15 +52,10 @@ class HighLoadMarginBot:
         self.rate_limit_cache = {}
         
     async def init_redis(self):
-        """Инициализация Redis для кэширования"""
+        """Инициализация Redis для кэширования (отключено)"""
         global redis_client
-        try:
-            redis_client = await aioredis.from_url("redis://localhost:6379", encoding="utf-8")
-            await redis_client.ping()
-            logger.info("✅ Redis подключен")
-        except Exception as e:
-            logger.warning(f"⚠️ Redis недоступен: {e}")
-            redis_client = None
+        redis_client = None
+        logger.info("ℹ️ Redis отключен для совместимости с Python 3.12")
     
 
     
@@ -178,52 +173,9 @@ class HighLoadMarginBot:
             )
             return ConversationHandler.END
         
-        # Проверяем, может ли пользователь использовать сервис (только 1 попытка)
-        # Сначала проверяем локальную базу
-        if not self.db.can_user_use_service(str(user_id), max_attempts=1):
-            # Если пользователь уже использовал сервис локально, проверяем Google Sheets
-            # Получаем данные пользователя из локальной базы
-            user_data = self.db.get_user(str(user_id))
-            if user_data and user_data.get('phone'):
-                phone = user_data.get('phone')
-                if google_sheets:
-                    # Если пользователя нет в Google Sheets, значит его запись была удалена
-                    # и он может использовать сервис повторно
-                    if not google_sheets.check_user_exists_in_sheets(phone):
-                        logger.info(f"🔄 Пользователь {user_id} ({phone}) не найден в Google Sheets - разрешаем повторное использование")
-                        # Сбрасываем пользователя локально
-                        self.db.reset_user_usage(str(user_id))
-                        # Продолжаем выполнение (не возвращаем ConversationHandler.END)
-                    else:
-                        # Пользователь есть в Google Sheets - запрещаем
-                        usage_count = self.db.get_user_usage_count(str(user_id))
-                        await update.message.reply_text(
-                            f"❌ Вы уже использовали сервис расчета маржи.\n\n"
-                            f"Каждый пользователь может воспользоваться сервисом только один раз.\n\n"
-                            "Если у вас есть вопросы, обратитесь к администратору."
-                        )
-                        logger.info(f"🚫 Пользователь {user_id} уже использовал сервис ({usage_count}/1)")
-                        return ConversationHandler.END
-                else:
-                    # Google Sheets недоступен - используем старую логику
-                    usage_count = self.db.get_user_usage_count(str(user_id))
-                    await update.message.reply_text(
-                        f"❌ Вы уже использовали сервис расчета маржи.\n\n"
-                        f"Каждый пользователь может воспользоваться сервисом только один раз.\n\n"
-                        "Если у вас есть вопросы, обратитесь к администратору."
-                    )
-                    logger.info(f"🚫 Пользователь {user_id} уже использовал сервис ({usage_count}/1)")
-                    return ConversationHandler.END
-            else:
-                # Нет данных о телефоне - используем старую логику
-                usage_count = self.db.get_user_usage_count(str(user_id))
-                await update.message.reply_text(
-                    f"❌ Вы уже использовали сервис расчета маржи.\n\n"
-                    f"Каждый пользователь может воспользоваться сервисом только один раз.\n\n"
-                    "Если у вас есть вопросы, обратитесь к администратору."
-                )
-                logger.info(f"🚫 Пользователь {user_id} уже использовал сервис ({usage_count}/1)")
-                return ConversationHandler.END
+        # Ограничение на повторное использование отключено
+        # Пользователи могут использовать бота неограниченное количество раз
+        logger.info(f"🔄 Пользователь {user_id} начал новый расчет")
         
         # Получаем имя пользователя из профиля Telegram
         user = update.effective_user
@@ -283,16 +235,8 @@ class HighLoadMarginBot:
         formatted_phone = DataValidator.format_phone(phone)
         await self.update_user_session(user_id, data={'phone': formatted_phone})
         
-        # Проверяем возможность использования сервиса с учетом Google Sheets
-        if not await self.can_user_use_service_with_sheets_check(user_id, formatted_phone):
-            usage_count = self.db.get_user_usage_count(str(user_id))
-            await update.message.reply_text(
-                f"❌ Вы уже использовали сервис расчета маржи.\n\n"
-                f"Каждый пользователь может воспользоваться сервисом только один раз.\n\n"
-                "Если у вас есть вопросы, обратитесь к администратору."
-            )
-            logger.info(f"🚫 Пользователь {user_id} уже использовал сервис ({usage_count}/1)")
-            return ConversationHandler.END
+        # Ограничение на повторное использование отключено
+        logger.info(f"📱 Пользователь {user_id} ввел телефон: {formatted_phone}")
         
         # Обновление БД асинхронно
         asyncio.create_task(self._update_user_async(user_id, 'phone', formatted_phone))
@@ -332,16 +276,8 @@ class HighLoadMarginBot:
         # Форматируем номер телефона
         formatted_phone = DataValidator.format_phone(contact.phone_number)
         
-        # Проверяем возможность использования сервиса с учетом Google Sheets
-        if not await self.can_user_use_service_with_sheets_check(user_id, formatted_phone):
-            usage_count = self.db.get_user_usage_count(str(user_id))
-            await update.message.reply_text(
-                f"❌ Вы уже использовали сервис расчета маржи.\n\n"
-                f"Каждый пользователь может воспользоваться сервисом только один раз.\n\n"
-                "Если у вас есть вопросы, обратитесь к администратору."
-            )
-            logger.info(f"🚫 Пользователь {user_id} уже использовал сервис ({usage_count}/1)")
-            return ConversationHandler.END
+        # Ограничение на повторное использование отключено
+        logger.info(f"📱 Пользователь {user_id} поделился контактом: {formatted_phone}")
         
         # Получаем имя из контакта, если доступно
         contact_name = contact.first_name or ""
